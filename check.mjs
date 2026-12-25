@@ -1,0 +1,99 @@
+// چک تبلیغات کارسود + ارسال پیام ایتا
+// اجرا در GitHub Actions هر ۵ دقیقه
+import fs from 'node:fs';
+
+const STATE_PATH = 'state.json';
+const KARSOOD_TOKEN = process.env.KARSOOD_TOKEN || '';
+const EITAA_TOKEN = process.env.RUBIKA_TOKEN || '';
+const EITAA_CHAT_ID = process.env.RUBIKA_CHAT_ID || '';
+
+const readState = () => {
+  try {
+    return JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+  } catch {
+    return {};
+  }
+};
+const writeState = (s) => fs.writeFileSync(STATE_PATH, JSON.stringify(s));
+
+async function getJson(url, opts) {
+  const res = await fetch(url, opts);
+  const text = await res.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`پاسخ نامعتبر از ${url}: HTTP ${res.status}`);
+  }
+  if (!res.ok) throw new Error(`HTTP ${res.status} از ${url}: ${text.slice(0, 200)}`);
+  return json;
+}
+
+async function main() {
+  const state = readState();
+  const prev = Number(state.lastAvailable || 0);
+
+  const headers = {
+    Authorization: `Bearer ${KARSOOD_TOKEN}`,
+    Accept: 'application/json',
+  };
+
+  const c = await getJson('https://adminapi.karsood.ir/api/Commission/UserCommission', { headers });
+  if (!c || c.isSuccess !== true) {
+    console.log('Karsood API not ok:', JSON.stringify(c).slice(0, 200));
+    process.exit(0);
+  }
+  const cd = c.data || {};
+  const available = (cd.allCommission || 0) - (cd.visitCommission || 0);
+  const income = cd.lockAndUseableComission || 0;
+  console.log(`available=${available} prev=${prev} income=${income}`);
+
+  if (available > 0 && available > prev) {
+    let adName = '';
+    try {
+      const a = await getJson('https://adminapi.karsood.ir/api/Advertisement/ShowAdv/', { headers });
+      adName = (a && a.data && a.data.name) || '';
+    } catch {}
+    const text =
+      'اوکی! تبلیغ جدید برای کلیک اومد ✅\n' +
+      `تعداد تبلیغات موجود: ${available}\n` +
+      (adName ? `تبلیغ: ${adName}\n` : '') +
+      `درآمد قابل استفاده: ${income} تومان\n` +
+      'لینک: https://karsood.ir/adv/show-adv';
+
+    const r = await fetch(`https://botapi.rubika.ir/v3/${EITAA_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: EITAA_CHAT_ID, text }),
+    });
+    const rt = await r.text();
+    console.log('Rubika send status:', r.status, rt.slice(0, 200));
+    let ok = false;
+    try {
+      const j = JSON.parse(rt);
+      ok = r.ok && !!j && (j.status === 'OK' || j.status === 200 || j.ok === true);
+    } catch {}
+    if (!ok) {
+      console.error('ارسال پیام روبیکا ناموفق بود؛ state ذخیره نشد');
+      process.exit(1);
+    }
+    writeState({ lastAvailable: available, adName, notifiedAt: new Date().toISOString() });
+    console.log('Notification sent, state saved');
+  } else if (available <= 0) {
+    if (prev !== 0) {
+      writeState({ lastAvailable: 0 });
+      console.log('State reset to 0');
+    } else if (!fs.existsSync(STATE_PATH)) {
+      writeState({ lastAvailable: 0 });
+    } else {
+      console.log('Nothing to notify');
+    }
+  } else {
+    console.log('Nothing to notify');
+  }
+}
+
+main().catch((e) => {
+  console.error('ERROR:', e && e.stack ? e.stack : String(e));
+  process.exit(1);
+});
