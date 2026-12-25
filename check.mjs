@@ -29,7 +29,28 @@ async function getJson(url, opts) {
   return json;
 }
 
+async function sendRubika(text) {
+  const r = await fetch(`https://botapi.rubika.ir/v3/${EITAA_TOKEN}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: EITAA_CHAT_ID, text }),
+  });
+  const rt = await r.text();
+  console.log('Rubika send status:', r.status, rt.slice(0, 200));
+  try {
+    const j = JSON.parse(rt);
+    return r.ok && !!j && j.status === 'OK';
+  } catch {
+    return false;
+  }
+}
+
 async function main() {
+  if (process.env.TEST_NOTIFY === 'true') {
+    const ok = await sendRubika('تست از سرور گیتهاب ✅\nزمانبند فعاله و از این به بعد پیام تبلیغ جدید همینجا میاد.');
+    if (!ok) process.exit(1);
+    return;
+  }
   const state = readState();
   const prev = Number(state.lastAvailable || 0);
 
@@ -61,19 +82,8 @@ async function main() {
       `درآمد قابل استفاده: ${income} تومان\n` +
       'لینک: https://karsood.ir/adv/show-adv';
 
-    const r = await fetch(`https://botapi.rubika.ir/v3/${EITAA_TOKEN}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: EITAA_CHAT_ID, text }),
-    });
-    const rt = await r.text();
-    console.log('Rubika send status:', r.status, rt.slice(0, 200));
-    let ok = false;
-    try {
-      const j = JSON.parse(rt);
-      ok = r.ok && !!j && (j.status === 'OK' || j.status === 200 || j.ok === true);
-    } catch {}
-    if (!ok) {
+    const r = await sendRubika(text);
+    if (!r) {
       console.error('ارسال پیام روبیکا ناموفق بود؛ state ذخیره نشد');
       process.exit(1);
     }
