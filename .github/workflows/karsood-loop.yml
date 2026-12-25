@@ -1,0 +1,55 @@
+name: Karsood monitor loop
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: karsood-loop
+  cancel-in-progress: false
+
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore state
+        uses: actions/cache/restore@v4
+        with:
+          path: state.json
+          key: karsood-state-${{ github.run_id }}
+          restore-keys: |
+            karsood-state-
+
+      - name: Check every 5 minutes
+        env:
+          KARSOOD_TOKEN: ${{ secrets.KARSOOD_TOKEN }}
+          RUBIKA_TOKEN: ${{ secrets.RUBIKA_TOKEN }}
+          RUBIKA_CHAT_ID: ${{ secrets.RUBIKA_CHAT_ID }}
+          LOOP_MINUTES: "325"
+        run: node check.mjs
+
+      - name: Save state
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: state.json
+          key: karsood-state-${{ github.run_id }}
+
+      - name: Queue next run
+        if: always()
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          curl -sS -m 30 -X POST \
+            -H "Authorization: Bearer $GH_PAT" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/karsood-loop.yml/dispatches" \
+            -d '{"ref":"main"}'
